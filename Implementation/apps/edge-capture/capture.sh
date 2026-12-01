@@ -8,6 +8,7 @@ set -euo pipefail
 # CONFIGURATION & ENVIRONMENT VARIABLES
 # ==========================================
 # Load .env next to this script if it exists, otherwise fall back to defaults
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 if [ -f "$SCRIPT_DIR/.env" ]; then
     set -a

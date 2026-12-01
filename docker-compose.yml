@@ -9,6 +9,7 @@ services:
     environment:
       THREAT_DB_PATH: /app/state/threats.db
       THREAT_ENV_FILE: /app/state/.env
+    
     volumes:
       - backend-state:/app/state
 volumes:

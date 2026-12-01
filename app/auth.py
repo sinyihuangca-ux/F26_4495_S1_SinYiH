@@ -7,6 +7,7 @@ If Clerk isn't configured on the backend (no NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY o
 in .env), those endpoints only accept requests from this machine, so someone else on
 the network can't change your keys.
 """
+
 import base64
 import logging
 from functools import lru_cache
