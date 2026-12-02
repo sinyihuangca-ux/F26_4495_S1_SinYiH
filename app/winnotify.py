@@ -92,6 +92,15 @@ class WindowsNotifier:
         except Exception as e:  # a notification failing must never break ingestion
             log.warning("Windows notification failed: %s", e)
 
+    def reset(self) -> None:
+        """Forget all incidents so the next attack notifies afresh (dashboard Reset)."""
+        for inc in self.incidents.values():
+            if inc.timer:
+                inc.timer.cancel()
+        self.incidents.clear()
+        self.targets_by_source.clear()
+        self.notified.clear()
+
     def test(self) -> bool:
         self._emit("test", "Test notification",
                    "Windows notifications are working. Click to open Threats & Logs.")

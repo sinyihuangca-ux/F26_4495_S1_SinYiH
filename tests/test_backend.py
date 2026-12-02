@@ -376,3 +376,31 @@ def test_notification_test_endpoint_without_windows():
         r = c.post("/api/notifications/test")
         assert r.status_code == 503 and "windows-toasts" in r.json()["detail"]
         assert c.get("/api/health").json()["notifications"]["windows"] is False
+
+
+def test_reset_clears_everything_but_settings(monkeypatch):
+    monkeypatch.setenv("GROQ_API_KEY", "keep-me")
+    from app.winnotify import windows_notifier
+    with TestClient(app) as c:
+        c.put("/api/settings", json={"settings": {"ai_enabled": False, "ml_suspicious_threshold": 0.8}})
+        c.post("/api/logs/ingest", json=sample_rows())
+        flow = store.list_flows(alerts_only=True)[0]
+        c.post(f"/api/flows/{flow['id']}/feedback", json={"feedback": "false_positive", "allowlist": True})
+        store.save_brief("target:x:80@0", 3, 3, {"assessment": "x"}, "groq")
+        windows_notifier.consider(flow | {"final_verdict": "malicious"}, store.get_settings())
+        assert store.list_flows() and store.list_allow() and store.get_briefs() and windows_notifier.notified
+        with c.websocket_connect("/ws/alerts") as ws:
+            r = c.post("/api/reset")
+            assert r.status_code == 200 and r.json()["status"] == "reset"
+            assert ws.receive_json()["type"] == "RESET"
+        assert store.list_flows() == [] and store.list_allow() == [] and store.get_briefs() == {}
+        assert not windows_notifier.notified and not windows_notifier.incidents
+        assert c.get("/api/stats").json()["total_flows"] == 0
+        # Settings and keys survive.
+        assert store.get_settings()["ml_suspicious_threshold"] == 0.8
+        assert os.environ["GROQ_API_KEY"] == "keep-me"
+
+
+def test_reset_requires_local_or_signed_in_user():
+    with TestClient(app, client=("192.168.1.80", 5000)) as c:
+        assert c.post("/api/reset").status_code == 403

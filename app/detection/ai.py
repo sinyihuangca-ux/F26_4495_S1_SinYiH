@@ -258,6 +258,14 @@ class AIReviewer:
             except asyncio.CancelledError:
                 pass
 
+    def clear(self) -> int:
+        """Drop every flow still waiting for review (used by the dashboard's Reset)."""
+        dropped = 0
+        while self.queue is not None and not self.queue.empty():
+            self.queue.get_nowait()
+            dropped += 1
+        return dropped
+
     def enqueue(self, flow_id: int) -> None:
         if self.queue is not None:
             self.queue.put_nowait(flow_id)

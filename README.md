@@ -95,6 +95,9 @@ Open http://localhost:3000/dashboard and sign in. Under **Settings**:
 - choose which attacks raise notifications, and click **Send test notification** to check
   Windows notifications work.
 
+To start a test over, click **Reset** in the top bar next to the bell. It clears every
+flow, alert, briefing, feedback mark and allowlist rule (settings and keys are kept).
+
 ### 3. Attack simulator (second PC or terminal)
 
 Copy the `data/` folder to the other machine (it needs `pip install pandas requests`), then:

@@ -20,6 +20,8 @@ interface LiveState {
   upsert: (flow: Flow) => void;
   refresh: () => Promise<void>;
   reconnect: () => void;
+  // Goes up by one each time the dashboard is reset, so pages holding their own data reload.
+  resetCount: number;
 }
 
 const LiveContext = createContext<LiveState | null>(null);
@@ -37,7 +39,8 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
   const [unread, setUnread] = useState(0);
   const [generation, setGeneration] = useState(0);
   const retry = useRef(0);
-  const { consider } = useNotify();
+  const { consider, reset: resetNotify } = useNotify();
+  const [resetCount, setResetCount] = useState(0);
   // Last known verdict per flow, so an AI review that escalates a flow can notify.
   const verdicts = useRef(new Map<number, Flow["final_verdict"]>());
   // Read from localStorage on the client only; re-read whenever we reconnect.
@@ -93,6 +96,14 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
           return;
         }
         if (msg.type === "STATS" && msg.stats) setStats(msg.stats);
+        if (msg.type === "RESET") {
+          // Everything was cleared on the backend (Reset button, from any open tab).
+          verdicts.current.clear();
+          setAlerts([]);
+          setUnread(0);
+          resetNotify();
+          setResetCount((n) => n + 1);
+        }
         if ((msg.type === "FLOW" || msg.type === "FLOW_UPDATED") && msg.flow) {
           consider(msg.flow, verdicts.current.get(msg.flow.id));
           verdicts.current.set(msg.flow.id, msg.flow.final_verdict);
@@ -118,7 +129,7 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
       clearInterval(poll);
       ws?.close();
     };
-  }, [generation, refresh, upsert, consider]);
+  }, [generation, refresh, upsert, consider, resetNotify]);
 
   const value: LiveState = {
     status,
@@ -130,6 +141,7 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
     upsert,
     refresh,
     reconnect: () => setGeneration((g) => g + 1),
+    resetCount,
   };
   return <LiveContext.Provider value={value}>{children}</LiveContext.Provider>;
 }

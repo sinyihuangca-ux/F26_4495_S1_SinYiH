@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.8.0 - 2026-12-02
+
+- **Reset button** in the dashboard's top bar, next to the notification bell. After a
+  confirmation it clears all flows, alerts, analyst feedback, AI briefings and allowlist
+  rules, empties the AI review queue, and resets notification state (bell count, banners
+  and the backend's Windows-notification grouping), so a new test run starts from
+  nothing. Settings, API keys and the trained model are kept. Every open dashboard tab
+  clears at once.
+- New endpoint `POST /api/reset` (sign-in required, like the other endpoints that change
+  data). Nothing else changed.
+- Tests: 34.
+
 ## 2.7.0 - 2026-11-22
 
 ### All keys in one root `.env`

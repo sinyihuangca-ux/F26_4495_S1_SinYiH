@@ -29,7 +29,7 @@ const needsReview = (f: Flow) =>
 
 export default function ThreatsAndLogsPage() {
   const { getToken } = useAuth();
-  const { alerts, stats, refresh } = useLive();
+  const { alerts, stats, refresh, resetCount } = useLive();
   const [filter, setFilter] = useState<FilterId>("review");
   const [search, setSearch] = useState("");
   const [flows, setFlows] = useState<Flow[]>([]);
@@ -38,7 +38,7 @@ export default function ThreatsAndLogsPage() {
   const types = Object.entries(stats?.by_type ?? {}).sort((a, b) => b[1] - a[1]);
 
   // Re-query whenever the filter changes or new data arrives over the live feed.
-  const liveVersion = `${stats?.total_flows ?? 0}-${alerts.length}-${alerts[0]?.id ?? 0}`;
+  const liveVersion = `${stats?.total_flows ?? 0}-${alerts.length}-${alerts[0]?.id ?? 0}-${resetCount}`;
   useEffect(() => {
     const params = new URLSearchParams({ limit: "1000" });
     if (["review", "alerts", "disagree"].includes(filter)) params.set("alerts_only", "true");
