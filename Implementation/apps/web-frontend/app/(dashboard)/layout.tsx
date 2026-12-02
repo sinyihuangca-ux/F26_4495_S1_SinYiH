@@ -5,6 +5,7 @@ import { Sidebar } from "@/components/sidebar";
 import { LiveProvider } from "@/lib/live";
 import { NotifyProvider } from "@/lib/notify";
 import { ConnectionBadge } from "@/components/connection-badge";
+import { ResetButton } from "@/components/reset-button";
 import NotificationBell from "./components/NotificationBell";
 
 export const metadata: Metadata = {
@@ -22,6 +23,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
           <header className="flex h-16 items-center justify-between border-b border-slate-800 bg-[#0B0F19]/50 px-6 backdrop-blur-md">
             <ConnectionBadge />
             <div className="flex items-center gap-4">
+              <ResetButton />
               <NotificationBell />
               {/* Auth state is read per request, so it streams in behind Suspense. */}
               <Suspense fallback={<div className="h-9 w-9 rounded-full bg-slate-800" />}>

@@ -165,6 +165,16 @@ def clear_flows() -> None:
         _db().commit()
 
 
+def reset_all() -> None:
+    """Start over: flows, alerts, analyst feedback, AI briefings and allowlist rules.
+    Settings and keys are kept."""
+    with _lock:
+        _db().execute("DELETE FROM flows")
+        _db().execute("DELETE FROM incident_briefs")
+        _db().execute("DELETE FROM allowlist")
+        _db().commit()
+
+
 ALERT_SQL = ("(final_verdict != 'benign' OR ml_verdict IN ('suspicious','malicious')"
              " OR ai_verdict IN ('suspicious','malicious'))")
 

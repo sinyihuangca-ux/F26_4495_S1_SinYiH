@@ -36,6 +36,8 @@ interface NotifyState {
   reloadSettings: () => void;
   // Called by the live feed for every flow it receives.
   consider: (flow: Flow, previousVerdict?: Flow["final_verdict"]) => void;
+  // Forget all incidents and banners (dashboard Reset).
+  reset: () => void;
 }
 
 const DEFAULTS: NotifySettings = { notify_enabled: true, notify_min_verdict: "malicious", notify_cooldown: 30 };
@@ -132,8 +134,16 @@ export function NotifyProvider({ children }: { children: React.ReactNode }) {
     if (!inc.timer) inc.timer = setTimeout(() => flush(key), Math.max(cooldownMs - (now - inc.lastShown), 0));
   }, [show, flush]);
 
+  const reset = useCallback(() => {
+    for (const inc of incidents.current.values()) if (inc.timer) clearTimeout(inc.timer);
+    incidents.current.clear();
+    targetsBySource.current.clear();
+    notified.current.clear();
+    setToasts([]);
+  }, []);
+
   return (
-    <NotifyContext.Provider value={{ settings, reloadSettings, consider }}>
+    <NotifyContext.Provider value={{ settings, reloadSettings, consider, reset }}>
       {children}
       <div className="pointer-events-none fixed right-4 top-20 z-[100] flex w-80 flex-col gap-2">
         {toasts.map((t) => (

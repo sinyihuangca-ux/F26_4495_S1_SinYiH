@@ -259,6 +259,18 @@ async def clear_flows(user=Depends(require_user)):
     return {"status": "cleared"}
 
 
+@app.post("/api/reset")
+async def reset_everything(user=Depends(require_user)):
+    """The dashboard's Reset button: clear flows, alerts, feedback, AI briefings, the
+    allowlist, the AI review queue and notification state. Settings and keys stay."""
+    store.reset_all()
+    dropped = ai_reviewer.clear()
+    windows_notifier.reset()
+    await manager.broadcast({"type": "RESET"})
+    await manager.broadcast({"type": "STATS", "stats": store.stats()})
+    return {"status": "reset", "ai_queue_dropped": dropped}
+
+
 # ---------- allowlist ----------
 
 class AllowRule(BaseModel):

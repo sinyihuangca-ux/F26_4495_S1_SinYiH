@@ -180,7 +180,7 @@ function IncidentCard({ inc, rank, onRefresh, busy }: {
 // AI advisor: one assessment per incident. Incidents it has already read are reused,
 // so clicking again only spends tokens on new or grown incidents.
 export function ThreatBriefing() {
-  const { stats } = useLive();
+  const { stats, resetCount } = useLive();
   const [incidents, setIncidents] = useState<Incident[]>([]);
   const [note, setNote] = useState("");
   const [loading, setLoading] = useState<string | null>(null); // "all" or an incident key
@@ -194,7 +194,7 @@ export function ThreatBriefing() {
 
   useEffect(() => {
     loadSaved();
-  }, [loadSaved, total]);
+  }, [loadSaved, total, resetCount]);
 
   const run = async (forceKey?: string) => {
     setLoading(forceKey ?? "all");
