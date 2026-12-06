@@ -1,3 +1,5 @@
+import csv
+import json
 import logging
 import os
 import queue
@@ -8,14 +10,18 @@ import urllib.error
 import urllib.request
 import uuid
 from pathlib import Path
-from typing import Dict, Optional, Set, Tuple
+from typing import Dict, List, Optional, Set, Tuple
 
 from watchdog.events import FileSystemEventHandler
 from watchdog.observers import Observer
 
 USERS_ROOT = Path(os.environ.get("USERS_ROOT", "/srv/app/users")).resolve()
-INFERENCE_URL = os.environ.get("INFERENCE_URL", "http://127.0.0.1:8000/predict")
+# The root FastAPI app (app/main.py) scores flows at POST /api/logs/ingest, which takes a
+# JSON array of flow records (one dict per CSV row), not a multipart file upload.
+INFERENCE_URL = os.environ.get("INFERENCE_URL", "http://127.0.0.1:8000/api/logs/ingest")
 INFERENCE_TIMEOUT = float(os.environ.get("INFERENCE_TIMEOUT", "120"))
+# Rows per POST. A CSV from one pcap can hold many thousands of flows.
+INGEST_BATCH_SIZE = max(1, int(os.environ.get("INGEST_BATCH_SIZE", "500")))
 POLL_INTERVAL = float(os.environ.get("POLL_INTERVAL", "3.0"))
 # After a successful send the CSV is moved to csvs/processed/ (default) or deleted.
 DELETE_AFTER_SEND = os.environ.get("DELETE_AFTER_SEND", "false").lower() in ("1", "true", "yes")
@@ -26,6 +32,35 @@ RETRY_MAX_DELAY = float(os.environ.get("RETRY_MAX_DELAY", "600"))
 
 PROCESSED_DIR_NAME = "processed"
 FAILED_DIR_NAME = "failed"
+
+# CICFlowMeter 4.0 (Implementation/apps/CICFlowMeter, FlowFeature.java) names its columns
+# differently from the CIC-IDS-2017 CSVs the root app's model was trained on. The app looks
+# features up by name and silently uses 0 for any it can't find, so rename them here.
+CICFLOWMETER_TO_CICIDS2017 = {
+    "Src IP": "Source IP",
+    "Src Port": "Source Port",
+    "Dst IP": "Destination IP",
+    "Dst Port": "Destination Port",
+    "Total Fwd Packet": "Total Fwd Packets",
+    "Total Bwd packets": "Total Backward Packets",
+    "Total Length of Fwd Packet": "Total Length of Fwd Packets",
+    "Total Length of Bwd Packet": "Total Length of Bwd Packets",
+    "Packet Length Min": "Min Packet Length",
+    "Packet Length Max": "Max Packet Length",
+    "CWR Flag Count": "CWE Flag Count",  # CIC-IDS-2017's (misspelt) name for the same flag
+    "Fwd Segment Size Avg": "Avg Fwd Segment Size",
+    "Bwd Segment Size Avg": "Avg Bwd Segment Size",
+    "Fwd Bytes/Bulk Avg": "Fwd Avg Bytes/Bulk",
+    "Fwd Packet/Bulk Avg": "Fwd Avg Packets/Bulk",
+    "Fwd Bulk Rate Avg": "Fwd Avg Bulk Rate",
+    "Bwd Bytes/Bulk Avg": "Bwd Avg Bytes/Bulk",
+    "Bwd Packet/Bulk Avg": "Bwd Avg Packets/Bulk",
+    "Bwd Bulk Rate Avg": "Bwd Avg Bulk Rate",
+    "FWD Init Win Bytes": "Init_Win_bytes_forward",
+    "Bwd Init Win Bytes": "Init_Win_bytes_backward",
+    "Fwd Act Data Pkts": "act_data_pkt_fwd",
+    "Fwd Seg Size Min": "min_seg_size_forward",
+}
 
 logging.basicConfig(
     level=logging.INFO,
@@ -96,60 +131,81 @@ def parse_csv_path(csv_path: Path) -> Optional[tuple[str, str]]:
     return user_id, computer_id
 
 
-def send_csv_to_inference(csv_path: Path, user_id: str, computer_id: str) -> bool:
-    """Send multipart/form-data request with CSV file and user/computer metadata."""
-    boundary = f"----WebKitFormBoundary{uuid.uuid4().hex}"
-    file_bytes = csv_path.read_bytes()
+def load_flow_records(csv_path: Path) -> List[Dict[str, str]]:
+    """Read a CICFlowMeter CSV into records keyed by the CIC-IDS-2017 column names.
 
-    body = bytearray()
+    Values stay strings: the app converts them itself (NaN/Infinity/blank -> 0).
+    The Label column is dropped because CICFlowMeter fills it with 'NeedManualLabel', which
+    the app would store as ground truth and count against its accuracy panel."""
+    with csv_path.open("r", encoding="utf-8-sig", errors="replace", newline="") as f:
+        reader = csv.reader(f)
+        try:
+            header = next(reader)
+        except StopIteration:
+            return []
+        names = [CICFLOWMETER_TO_CICIDS2017.get(h.strip(), h.strip()) for h in header]
+        records = []
+        for row in reader:
+            if not row or not any(cell.strip() for cell in row):
+                continue
+            rec = {name: value for name, value in zip(names, row) if name and name != "Label"}
+            # CIC-IDS-2017 repeats this column; the model may use either copy.
+            if "Fwd Header Length" in rec:
+                rec.setdefault("Fwd Header Length.1", rec["Fwd Header Length"])
+            records.append(rec)
+    return records
 
-    def add_field(name: str, value: str) -> None:
-        body.extend(f"--{boundary}\r\n".encode("utf-8"))
-        body.extend(f'Content-Disposition: form-data; name="{name}"\r\n\r\n'.encode("utf-8"))
-        body.extend(f"{value}\r\n".encode("utf-8"))
 
-    add_field("user_id", user_id)
-    add_field("computer_id", computer_id)
-
-    body.extend(f"--{boundary}\r\n".encode("utf-8"))
-    body.extend(
-        f'Content-Disposition: form-data; name="file"; filename="{csv_path.name}"\r\n'.encode("utf-8")
-    )
-    body.extend(b"Content-Type: text/csv\r\n\r\n")
-    body.extend(file_bytes)
-    body.extend(b"\r\n")
-    body.extend(f"--{boundary}--\r\n".encode("utf-8"))
-
+def post_batch(records: List[Dict[str, str]]) -> Tuple[bool, str]:
     req = urllib.request.Request(
         INFERENCE_URL,
-        data=bytes(body),
-        headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
+        data=json.dumps(records).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
         method="POST",
     )
-
     try:
         with urllib.request.urlopen(req, timeout=INFERENCE_TIMEOUT) as resp:
             status = resp.getcode()
-            resp_body = resp.read().decode("utf-8", errors="replace")
+            body = resp.read().decode("utf-8", errors="replace")
             if 200 <= status < 300:
-                log.info(
-                    "Inference succeeded (status=%s) user=%s comp=%s csv=%s response=%s",
-                    status,
-                    user_id,
-                    computer_id,
-                    csv_path.name,
-                    resp_body[:300],
-                )
-                return True
-            log.error("Inference returned status %s for %s", status, csv_path)
-            return False
+                return True, body
+            return False, f"status {status}: {body[:300]}"
     except urllib.error.HTTPError as exc:
         body = exc.read().decode("utf-8", errors="replace")[:300] if exc.fp else ""
-        log.error("Inference returned status %s for %s: %s", exc.code, csv_path, body)
-        return False
+        return False, f"status {exc.code}: {body}"
     except (urllib.error.URLError, OSError) as exc:  # OSError covers timeouts and connection resets
-        log.error("Failed to reach inference engine at %s for %s: %s", INFERENCE_URL, csv_path, exc)
-        return False
+        return False, f"could not reach {INFERENCE_URL}: {exc}"
+
+
+def send_csv_to_inference(
+    csv_path: Path, user_id: str, computer_id: str, start_row: int = 0
+) -> Tuple[bool, int]:
+    """POST the CSV's flows to the root app in batches of INGEST_BATCH_SIZE.
+
+    Returns (all sent, rows accepted so far). After a failure the caller retries from that
+    row, so batches the app already scored are not scored (and alerted on) twice.
+    user_id/computer_id are only logged: /api/logs/ingest has no field for them, and extra
+    keys in a record would be stored as junk features."""
+    records = load_flow_records(csv_path)
+    sent = min(start_row, len(records))
+    totals: Dict[str, int] = {}
+    while sent < len(records):
+        batch = records[sent:sent + INGEST_BATCH_SIZE]
+        ok, body = post_batch(batch)
+        if not ok:
+            log.error("Ingest failed for %s at rows %s-%s: %s", csv_path, sent, sent + len(batch), body)
+            return False, sent
+        sent += len(batch)
+        try:
+            for k, v in json.loads(body).get("verdicts", {}).items():
+                totals[k] = totals.get(k, 0) + v
+        except (ValueError, AttributeError, TypeError):
+            pass
+    log.info(
+        "Ingested %s flows user=%s comp=%s csv=%s verdicts=%s",
+        len(records), user_id, computer_id, csv_path.name, totals,
+    )
+    return True, sent
 
 
 class CsvProcessor:
@@ -160,6 +216,9 @@ class CsvProcessor:
         self.in_flight: Set[str] = set()
         # path -> (failed attempts so far, monotonic time before which we do not retry)
         self.failures: Dict[str, Tuple[int, float]] = {}
+        # path -> rows the app has already accepted, so a retry resumes instead of resending.
+        # In memory only: a watcher restart resends a partly sent CSV from the start.
+        self.progress: Dict[str, int] = {}
 
     def _record_failure(self, csv_path: Path, key: str, reason: str) -> None:
         with self.lock:
@@ -168,6 +227,7 @@ class CsvProcessor:
             delay = min(RETRY_BASE_DELAY * (2 ** (attempts - 1)), RETRY_MAX_DELAY)
             if give_up:
                 self.failures.pop(key, None)
+                self.progress.pop(key, None)
             else:
                 self.failures[key] = (attempts, time.monotonic() + delay)
         if give_up:
@@ -229,17 +289,25 @@ class CsvProcessor:
                 self._record_failure(csv_path, key, "CSV empty or still changing")
             return
 
-        log.info("Sending CSV to inference engine: user=%s comp=%s file=%s", user_id, computer_id, csv_path.name)
+        with self.lock:
+            start_row = self.progress.get(key, 0)
+        log.info(
+            "Sending CSV to inference engine: user=%s comp=%s file=%s from_row=%s",
+            user_id, computer_id, csv_path.name, start_row,
+        )
         try:
-            ok = send_csv_to_inference(csv_path, user_id, computer_id)
+            ok, sent = send_csv_to_inference(csv_path, user_id, computer_id, start_row)
         except FileNotFoundError:
             return  # removed while we were working on it
         if not ok:
+            with self.lock:
+                self.progress[key] = sent
             self._record_failure(csv_path, key, "Inference request failed")
             return
 
         with self.lock:
             self.failures.pop(key, None)
+            self.progress.pop(key, None)
         try:
             if DELETE_AFTER_SEND:
                 csv_path.unlink()
