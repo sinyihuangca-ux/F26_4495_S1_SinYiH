@@ -1,7 +1,7 @@
 # PCAP -> flow CSV -> ML inference pipeline.
 #
-#   docker compose --profile build build     # builds cicflowmeter-worker:latest + both watchers
-#   docker compose up -d                     # starts pcap-watcher and csv-inference-watcher
+#   docker compose --profile build build     # builds cicflowmeter-worker:latest, both watchers and ingest-api
+#   docker compose up -d                     # starts ingest-api, pcap-watcher and csv-inference-watcher
 #
 # cicflowmeter-worker is never left running: pcap-watcher starts one short-lived container
 # per pcap through the host docker socket, so the image must exist on the same host daemon.
@@ -9,9 +9,29 @@
 # Settings (shell env or a .env file next to this file):
 #   USERS_ROOT     host directory with <user_id>/comp/<computer_id>/{pcaps,csvs}  (default /srv/app/users)
 #   INFERENCE_URL  ML inference endpoint (default: port 8000 on the docker host)
+#   UPLOAD_KEY     optional shared key edge agents must send to ingest-api (empty = no key required)
+#   INGEST_BIND    host address ingest-api listens on (default 0.0.0.0: reachable from other PCs over
+#                  plain http://<server-ip>:8080; use 127.0.0.1 to allow only this machine)
 name: pcap-pipeline
 
 services:
+  # Edge agents upload their captures here over plain HTTP (test project).
+  ingest-api:
+    build: ./ingest-api
+    image: ingest-api:latest
+    init: true
+    restart: unless-stopped
+    ports:
+      - "${INGEST_BIND:-0.0.0.0}:8080:8080"
+    volumes:
+      - ${USERS_ROOT:-/srv/app/users}:/srv/app/users
+    environment:
+      USERS_ROOT: /srv/app/users
+      # Must match the key built into the Windows installer; empty = no key required.
+      UPLOAD_KEY: ${UPLOAD_KEY:-}
+      MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-200}
+
+
   cicflowmeter-worker:
     build: ./CICFlowMeter
     image: cicflowmeter-worker:latest
