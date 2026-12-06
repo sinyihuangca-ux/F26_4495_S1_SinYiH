@@ -6,6 +6,7 @@ import { ArrowDown, ArrowUp, Save, Settings as SettingsIcon, Trash2 } from "luci
 import { api, setServer, Settings, SettingsView } from "@/lib/api";
 import { useLive } from "@/lib/live";
 import { useNotify } from "@/lib/notify";
+import { EdgeAgentSetup } from "@/components/edge-agent-setup";
 
 const PROVIDER_NAMES: Record<string, string> = {
   gemini: "Google Gemini",
@@ -219,6 +220,8 @@ export default function SettingsPage() {
         </div>
         <p className="text-xs text-slate-500">Live feed: {status}</p>
       </Section>
+
+      <EdgeAgentSetup />
 
       {draft && view && (
         <>
